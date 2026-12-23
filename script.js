@@ -1,152 +1,114 @@
-var origBoard;
-var huPlayer='X';
-var aiPlayer='O';
-const winCombos=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
-const cells=document.querySelectorAll('.cell');
-startGame();
+const LINES = [
+  [0, 1, 2], [3, 4, 5], [6, 7, 8], // rows
+  [0, 3, 6], [1, 4, 7], [2, 5, 8], // columns
+  [0, 4, 8], [2, 4, 6], // diagonals
+];
 
-function startGame(){
-  document.querySelector(".startgame").style.display = "block";
-  document.querySelector(".board").style.display = "none";
-  document.querySelector(".endgame").style.display = "none";
-}
+// --- Rules ---
 
-function start(x){
-  if(x==0){
-    document.querySelector(".startgame").style.display = "none";
-    showBoard(x);
+// A board is an array of 9 cells, each 'X', 'O' or null. X always moves first.
+const createBoard = () => Array(9).fill(null);
+
+const opponentOf = (mark) => (mark === 'X' ? 'O' : 'X');
+
+const openCells = (board) => board.flatMap((mark, cell) => (mark ? [] : [cell]));
+
+const place = (board, cell, mark) => board.with(cell, mark);
+
+const winningLine = (board) =>
+  LINES.find(([a, b, c]) => board[a] && board[a] === board[b] && board[a] === board[c]);
+
+const isOver = (board) => Boolean(winningLine(board)) || openCells(board).length === 0;
+
+// --- Computer player (minimax) ---
+
+const knownScores = new Map();
+
+// Best result `mark` can force when it is their turn: positive is a win, 0 a draw, negative a loss.
+// Results reached with more cells still open score further from 0, so the computer wins as early
+// and loses as late as it can.
+function scoreFor(board, mark) {
+  const key = board.map((cell) => cell ?? '-').join('');
+  if (knownScores.has(key)) return knownScores.get(key);
+
+  const open = openCells(board);
+  let score = 0;
+  if (winningLine(board)) {
+    score = -(open.length + 1); // the opponent has just completed a line
+  } else if (open.length > 0) {
+    score = Math.max(...open.map((cell) => scoreAfter(board, cell, mark)));
   }
-  if(x==1){
-    document.querySelector(".startgame").style.display = "none";
-    huPlayer='O';
-    aiPlayer='X';
-    showBoard(x);
-  }
+
+  knownScores.set(key, score);
+  return score;
 }
 
-function showBoard(x) {
-	document.querySelector(".board").style.display = "block";
-	origBoard = Array.from(Array(9).keys());
-	for (var i = 0; i < cells.length; i++) {
-		cells[i].innerText = '';
-		cells[i].style.removeProperty('background-color');
-		cells[i].addEventListener('click', turnClick, false);
-	}
-  if(x==1){
-    turn(0, aiPlayer);
-  }
+// What is good for the opponent is equally bad for `mark`, hence the minus sign.
+const scoreAfter = (board, cell, mark) => -scoreFor(place(board, cell, mark), opponentOf(mark));
+
+function bestMove(board, mark) {
+  const target = scoreFor(board, mark);
+  return openCells(board).find((cell) => scoreAfter(board, cell, mark) === target);
 }
 
-function turnClick(square) {
-	if (typeof origBoard[square.target.id] == 'number') {
-		turn(square.target.id, huPlayer)
-		if (!checkTie()) turn(bestSpot(), aiPlayer);
-    checkTie();
-	}
+// --- Page ---
+
+const setupView = document.querySelector('.setup');
+const gameView = document.querySelector('.game');
+const statusText = document.querySelector('.status');
+const cellButtons = [...document.querySelectorAll('.cell')];
+
+let board = createBoard();
+let humanMark = 'X';
+
+function startGame(mark) {
+  board = createBoard();
+  humanMark = mark;
+  if (humanMark === 'O') playComputer();
+  render();
 }
 
-function turn(squareId, player) {
-	origBoard[squareId] = player;
-	document.getElementById(squareId).innerText = player;
-	let gameWon = checkWin(origBoard, player)
-	if (gameWon) gameOver(gameWon)
+function playHuman(cell) {
+  board = place(board, cell, humanMark);
+  if (!isOver(board)) playComputer();
+  render();
 }
 
-function checkWin(board, player) {
-	let plays = board.reduce((a, e, i) =>
-		(e === player) ? a.concat(i) : a, []);
-	let gameWon = null;
-	for (let [index, win] of winCombos.entries()) {
-		if (win.every(elem => plays.indexOf(elem) > -1)) {
-			gameWon = {index: index, player: player};
-			break;
-		}
-	}
-	return gameWon;
+function playComputer() {
+  const mark = opponentOf(humanMark);
+  board = place(board, bestMove(board, mark), mark);
 }
 
-function checkTie() {
-	if (emptySquares().length == 0) {
-		for (var i = 0; i < cells.length; i++) {
-			cells[i].style.backgroundColor = "f4f4f4";
-			cells[i].removeEventListener('click', turnClick, false);
-		}
-		declareWinner("Tie Game!")
-		return true;
-	}
-	return false;
+function statusMessage(line) {
+  if (line) return board[line[0]] === humanMark ? 'You win!' : 'You lose!';
+  return isOver(board) ? 'Draw!' : 'Your turn';
 }
 
-function gameOver(gameWon) {
-	for (let index of winCombos[gameWon.index]) {
-		document.getElementById(index).style.backgroundColor ="#f4f4f4";
-	}
-	for (var i = 0; i < cells.length; i++) {
-		cells[i].removeEventListener('click', turnClick, false);
-	}
-  declareWinner(gameWon.player == huPlayer ? "You win!" : "You lose!");
+function render() {
+  const line = winningLine(board);
+  const over = isOver(board);
+
+  setupView.hidden = true;
+  gameView.hidden = false;
+  statusText.textContent = statusMessage(line);
+
+  cellButtons.forEach((button, cell) => {
+    button.textContent = board[cell] ?? '';
+    button.disabled = over || board[cell] !== null;
+    button.classList.toggle('winning', Boolean(line?.includes(cell)));
+    button.setAttribute('aria-label', `Cell ${cell + 1}, ${board[cell] ?? 'empty'}`);
+  });
 }
 
-function declareWinner(who) {
-	document.querySelector(".endgame").style.display = "block";
-	document.querySelector(".endgame .text").innerText = who;
+function showSetup() {
+  setupView.hidden = false;
+  gameView.hidden = true;
 }
 
-function emptySquares() {
-	return origBoard.filter(s => typeof s == 'number');
-}
-
-function bestSpot() {
-	return minimax(origBoard, aiPlayer).index;
-}
-
-function minimax(newBoard, player) {
-	var availSpots = emptySquares(newBoard);
-
-	if (checkWin(newBoard, huPlayer)) {
-		return {score: -10};
-	} else if (checkWin(newBoard, aiPlayer)) {
-		return {score: 10};
-	} else if (availSpots.length === 0) {
-		return {score: 0};
-	}
-	var moves = [];
-	for (var i = 0; i < availSpots.length; i++) {
-		var move = {};
-		move.index = newBoard[availSpots[i]];
-		newBoard[availSpots[i]] = player;
-
-		if (player == aiPlayer) {
-			var result = minimax(newBoard, huPlayer);
-			move.score = result.score;
-		} else {
-			var result = minimax(newBoard, aiPlayer);
-			move.score = result.score;
-		}
-
-		newBoard[availSpots[i]] = move.index;
-
-		moves.push(move);
-	}
-
-	var bestMove;
-	if(player === aiPlayer) {
-		var bestScore = -10000;
-		for(var i = 0; i < moves.length; i++) {
-			if (moves[i].score > bestScore) {
-				bestScore = moves[i].score;
-				bestMove = i;
-			}
-		}
-	} else {
-		var bestScore = 10000;
-		for(var i = 0; i < moves.length; i++) {
-			if (moves[i].score < bestScore) {
-				bestScore = moves[i].score;
-				bestMove = i;
-			}
-		}
-	}
-
-	return moves[bestMove];
-}
+document.querySelectorAll('[data-mark]').forEach((button) => {
+  button.addEventListener('click', () => startGame(button.dataset.mark));
+});
+cellButtons.forEach((button, cell) => {
+  button.addEventListener('click', () => playHuman(cell));
+});
+document.querySelector('.replay').addEventListener('click', showSetup);
